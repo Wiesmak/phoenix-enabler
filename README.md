@@ -9,4 +9,4 @@ Grab the latest build from [Releases](https://github.com/wiesmak/phoenix-enabler
 
 - Android 17
 - Vector 2.2 (3080)
-- Discord Canary 358.7 (35820700000000)
+- Discord Canary 359.4 (35920400000000)
