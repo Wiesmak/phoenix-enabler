@@ -7,16 +7,27 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   release:
+    name: Sign and release APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
 
     steps:
       - name: Checkout
@@ -37,7 +48,6 @@ jobs:
 
       - name: Determine version
         id: version
-        shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
 
@@ -66,7 +76,7 @@ jobs:
         run: |
           umask 077
           printf '%s' "$KEYSTORE_BASE64" |
-            base64 --decode > "$RUNNER_TEMP/release.jks"
+            base64 --decode --ignore-garbage > "$RUNNER_TEMP/release.jks"
           test -s "$RUNNER_TEMP/release.jks"
 
       - name: Build signed release APK
@@ -87,7 +97,6 @@ jobs:
       - name: Verify and prepare release
         env:
           VERSION: ${{ steps.version.outputs.name }}
-        shell: bash
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
 
@@ -124,11 +133,55 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: PhoenixEnabler ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          files: |
+            dist/*.apk
+            dist/*.sha256
+
+  publish-xposed:
+    name: Publish to Xposed Modules Repo
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: xposed-publish
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download release APK
+        uses: robinraju/release-downloader@v1
+        with:
+          repository: ${{ github.repository }}
+          tag: ${{ github.ref_name }}
+          fileName: PhoenixEnabler-v${{ needs.release.outputs.version_name }}.apk
+          out-file-path: dist
+          token: ${{ github.token }}
+
+      - name: Get release notes
+        id: release-notes
+        uses: octokit/request-action@v2.x
+        with:
+          route: GET /repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            dist/* \
-            --verify-tag \
-            --title "PhoenixEnabler $GITHUB_REF_NAME" \
-            --generate-notes
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Publish Xposed release
+        uses: softprops/action-gh-release@v3
+        with:
+          repository: Xposed-Modules-Repo/io.github.wiesmak.phoenixenabler
+          token: ${{ secrets.XPOSED_REPO_TOKEN }}
+          tag_name: ${{ needs.release.outputs.version_code }}-${{ needs.release.outputs.version_name }}
+          name: ${{ needs.release.outputs.version_name }}
+          body: ${{ fromJSON(steps.release-notes.outputs.data).body || 'No release notes available.' }}
+          files: dist/*.apk
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          draft: false
+          prerelease: false
