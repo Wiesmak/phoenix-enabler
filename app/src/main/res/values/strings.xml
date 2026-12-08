@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Phoenix Enabler</string>
+    <string name="module_description">Enable Discord Phoenix through Xposed</string>
+</resources>
